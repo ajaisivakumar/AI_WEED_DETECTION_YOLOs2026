@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Field Path Planner</title>
+<meta name="claude:search" content="A browser tool for planning a weeding robot’s route through a crop field. Draw straight lanes, planted no-go rows and U-turn connectors on a map, or auto-generate a serpentine layout. Press play to watch the robot drive the route with a simulated first-person camera view showing crop and weed detection boxes, then copy the plan as JSON. Similar to a coverage path planner.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef1ec;--card:#fbfcfa;--ink:#16211b;--mute:#58675e;--line:#cfd7cf;--acc:#1b6b5a;--accink:#fff;--row:#c8402f;--path:#1d5fd1;--soil:#d9c8a4;--ok:#1f7a45;--bad:#b3341f;--warn:#a85d12;
+color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0f1512;--card:#18211c;--ink:#e6eee8;--mute:#93a59a;--line:#2c3a32;--acc:#4fc3a1;--accink:#06140f;--row:#ff7a66;--path:#7db0ff;--soil:#3a3322;--ok:#58d28b;--bad:#ff8a75;--warn:#ffb55e;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1512;--card:#18211c;--ink:#e6eee8;--mute:#93a59a;--line:#2c3a32;--acc:#4fc3a1;--accink:#06140f;--row:#ff7a66;--path:#7db0ff;--soil:#3a3322;--ok:#58d28b;--bad:#ff8a75;--warn:#ffb55e;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.45}
+main{max-width:1200px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:1.7rem;margin:0 0 4px;letter-spacing:-.01em}
+.sub{color:var(--mute);margin:0 0 16px;max-width:70ch}
+.app{display:grid;grid-template-columns:300px 1fr;gap:14px;align-items:start}
+.side,.stage{display:grid;gap:14px;min-width:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:900px){.app,.two{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+.panel h2{font-size:1rem;margin:0 0 10px}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fields .wide{grid-column:1/-1}
+label{display:flex;flex-direction:column;font-size:.82rem;color:var(--mute);gap:3px}
+label.chk{flex-direction:row;align-items:center;gap:8px}
+input[type=number]{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 8px;width:100%}
+input[type=range]{width:100%;accent-color:var(--acc)}
+input:focus-visible,button:focus-visible,textarea:focus-visible,canvas:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.btns,.tools{display:flex;flex-wrap:wrap;gap:8px}
+.btns{margin-top:12px}.tools{margin-bottom:10px}
+button{font:inherit;font-weight:600;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:7px 12px;cursor:pointer}
+button.p,button.on{background:var(--acc);color:var(--accink);border-color:var(--acc)}
+.checks{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:.88rem}
+.checks li{display:flex;gap:8px}.checks b{width:3.2em;flex:none}
+.ok b{color:var(--ok)}.bad b{color:var(--bad)}.warn b{color:var(--warn)}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:12px;font-size:.8rem;color:var(--mute)}
+.stats strong{display:block;font-size:1.1rem;color:var(--ink)}
+canvas{display:block;border-radius:8px;border:1px solid var(--line)}
+#cv{touch-action:none;cursor:crosshair;max-width:100%;background:var(--soil)}
+#ev{width:100%;aspect-ratio:16/10;background:#7fb2d9}
+textarea{width:100%;min-height:200px;font:12px/1.4 ui-monospace,Consolas,monospace;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px;resize:vertical}
+.msg{color:var(--mute);font-size:.84rem;margin:8px 0 0;min-height:1.2em}
+</style>
+</head>
+<body>
+<main>
+<h1>Field path planner</h1>
+<p class="sub">Draw lanes, mark planted rows as no-go strips and join lanes with U-turns, or press Auto layout. Play drives the robot along your route and shows what its camera would see.</p>
+<div class="app">
+<aside class="side">
+ <section class="panel"><h2>Field</h2>
+  <div class="fields">
+   <label>Width (m)<input type="number" id="W" value="6" min="1" step="0.1"></label>
+   <label>Length (m)<input type="number" id="L" value="8" min="1" step="0.1"></label>
+   <label>Planted rows<input type="number" id="N" value="4" min="1" max="20"></label>
+   <label>Row strip (m)<input type="number" id="RW" value="0.6" min="0.02" step="0.05"></label>
+   <label>Headland (m)<input type="number" id="H" value="0.8" min="0.2" step="0.05"></label>
+   <label>Snap grid (m)<input type="number" id="grid" value="0.1" min="0" step="0.05"></label>
+  </div>
+  <div class="btns"><button class="p" id="auto">Auto layout</button><button id="clear">Clear all</button><button id="pB">Indoor 2.5 × 3 m</button></div>
+ </section>
+ <section class="panel"><h2>Robot and camera</h2>
+  <div class="fields">
+   <label>Robot width (m)<input type="number" id="RB" value="0.30" min="0.1" step="0.01"></label>
+   <label>U-turn depth (m)<input type="number" id="ud" value="0.5" min="0.2" step="0.05"></label>
+   <label>Weeds per m²<input type="number" id="dens" value="1" min="0" max="6" step="0.5"></label>
+   <label>Camera height (m)<input type="number" id="camh" value="0.45" min="0.2" max="1.5" step="0.05"></label>
+   <label class="wide">Camera pitch down <output></output><input type="range" id="pitch" min="15" max="60" value="35"></label>
+   <label class="wide">Playback speed ×real <output></output><input type="range" id="spd" min="1" max="30" value="8"></label>
+   <label class="chk wide"><input type="checkbox" id="det" checked>Show AI detection boxes</label>
+  </div>
+ </section>
+ <section class="panel"><h2>Checks</h2><ul class="checks" id="checks"></ul><div class="stats" id="stats"></div></section>
+</aside>
+<div class="stage">
+ <section class="panel">
+  <div class="tools" id="tools">
+   <button data-t="lane" class="on">Lane</button><button data-t="u">U-turn</button><button data-t="row">Planted row</button><button data-t="erase">Erase</button>
+   <span style="flex:1"></span><button class="p" id="play">Play</button><button id="reset">Reset</button>
+  </div>
+  <canvas id="cv" tabindex="0" role="img" aria-label="Field map. Draw lanes, rows and U-turns here."></canvas>
+  <p class="msg" id="hint"></p>
+ </section>
+ <div class="two">
+  <section class="panel"><h2>Robot eye view</h2><canvas id="ev" role="img" aria-label="Simulated first-person camera view from the robot"></canvas>
+   <p class="msg">A simulation of the camera and detections, not the real model running.</p></section>
+  <section class="panel"><h2>Plan for the Jetson (JSON)</h2><textarea id="json" readonly aria-label="Exported plan"></textarea>
+   <div class="btns"><button class="p" id="copy">Copy plan</button></div><p class="msg" id="cmsg"></p></section>
+ </div>
+</div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id),V=id=>+$(id).value;
+const cv=$("cv"),cx=cv.getContext("2d"),ev=$("ev"),ex=ev.getContext("2d");
+const HINTS={lane:"Drag to draw a straight lane. Draw lanes in the order the robot should drive them.",u:"Click the end of one lane, then the end of the next lane, to join them with a U-turn.",row:"Drag a box over a planted row. The robot treats it as a no-go strip.",erase:"Click a lane, a planted row or a U-turn join to remove it."};
+let st={lanes:[],rows:[],links:[]},P=null,plants=[],weeds=[],logged=new Set(),tool="lane",drag=null,pend=null,hov=null,dist=0,play=false,lastT=0,sc=1,pad=26,ch=300,hd=0;
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]],d2=(a,b)=>(a[0]-b[0])**2+(a[1]-b[1])**2,unit=v=>{const m=Math.hypot(v[0],v[1])||1;return[v[0]/m,v[1]/m]};
+const dr=(p,r)=>Math.hypot(Math.max(r.x_min-p[0],0,p[0]-r.x_max),Math.max(r.y_min-p[1],0,p[1]-r.y_max));
+const r3=v=>Math.round(v*1000)/1000,css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const mul=a=>()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const findLink=(li,e)=>st.links.find(k=>(k.p[0]==li&&k.p[1]==e)||(k.q[0]==li&&k.q[1]==e));
+
+function auto(){
+ const W=V("W"),L=V("L"),N=Math.max(1,Math.round(V("N"))),RW=V("RW"),H=V("H"),lw=(W-N*RW)/(N+1);
+ if(!(lw>0)||L<=2*H){$("hint").textContent="These numbers don’t fit. Widen the field, lengthen it or reduce the rows.";return;}
+ st={lanes:[],rows:[],links:[]};
+ for(let i=0;i<N;i++){const x0=(i+1)*lw+i*RW;st.rows.push({x_min:x0,x_max:x0+RW,y_min:H,y_max:L-H});}
+ for(let i=0;i<=N;i++){const x=i*(lw+RW)+lw/2;st.lanes.push({a:[x,H/2],b:[x,L-H/2]});if(i)st.links.push({p:[i-1,i%2?1:0],q:[i,i%2?1:0]});}
+ update();
+}
+
+function buildPath(){
+ const {lanes,links}=st;if(!lanes.length)return null;
+ const D=V("ud"),pcs=[],seen=new Set();let li=0,e=0;
+ while(li!=null&&!seen.has(li)){
+  seen.add(li);const A=lanes[li],s=e?A.b:A.a,t=e?A.a:A.b;
+  pcs.push({k:"lane",pts:[s,t]});
+  let nx=null;const k=findLink(li,1-e);
+  if(k)nx=(k.p[0]==li&&k.p[1]==1-e)?k.q:k.p;
+  else if(!links.length&&li+1<lanes.length){const B=lanes[li+1];nx=[li+1,d2(t,B.a)<=d2(t,B.b)?0:1];}
+  if(!nx||seen.has(nx[0]))break;
+  const B=lanes[nx[0]],q=nx[1]?B.b:B.a,q2=nx[1]?B.a:B.b,da=unit(sub(t,s)),db=unit(sub(q2,q)),kk=D*1.3;
+  const c1=[t[0]+da[0]*kk,t[1]+da[1]*kk],c2=[q[0]-db[0]*kk,q[1]-db[1]*kk],u=[];
+  for(let i=0;i<=10;i++){const f=i/10,g=1-f;u.push([g**3*t[0]+3*g*g*f*c1[0]+3*g*f*f*c2[0]+f**3*q[0],g**3*t[1]+3*g*g*f*c1[1]+3*g*f*f*c2[1]+f**3*q[1]]);}
+  pcs.push({k:"u",pts:u});li=nx[0];e=nx[1];
+ }
+ const dense=[],cum=[];
+ pcs.forEach(pc=>{for(let i=1;i<pc.pts.length;i++){const a=pc.pts[i-1],b=pc.pts[i],n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/.25));
+  for(let j=(dense.length?1:0);j<=n;j++)dense.push([a[0]+(b[0]-a[0])*j/n,a[1]+(b[1]-a[1])*j/n]);}});
+ cum.push(0);for(let i=1;i<dense.length;i++)cum.push(cum[i-1]+Math.hypot(dense[i][0]-dense[i-1][0],dense[i][1]-dense[i-1][1]));
+ return {pcs,dense,cum,total:cum[cum.length-1]||0};
+}
+function posAt(d){
+ const {dense,cum}=P;d=Math.min(Math.max(d,0),P.total);let i=1;while(i<cum.length-1&&cum[i]<d)i++;
+ if(dense.length<2)return{x:dense[0][0],y:dense[0][1],dx:0,dy:1};
+ const a=dense[i-1],b=dense[i],t=(d-cum[i-1])/((cum[i]-cum[i-1])||1);
+ return{x:a[0]+(b[0]-a[0])*t,y:a[1]+(b[1]-a[1])*t,dx:b[0]-a[0],dy:b[1]-a[1]};
+}
+function world(){
+ const W=V("W"),L=V("L"),R=mul(7);plants=[];weeds=[];logged=new Set();
+ st.rows.forEach(r=>{const v=(r.y_max-r.y_min)>=(r.x_max-r.x_min),c=v?(r.x_min+r.x_max)/2:(r.y_min+r.y_max)/2;
+  for(let t=(v?r.y_min:r.x_min)+.2;t<(v?r.y_max:r.x_max);t+=.35)plants.push(v?[c,t]:[t,c]);});
+ const n=Math.round(W*L*V("dens"));
+ for(let i=0,g=0;i<n&&g<n*20;g++){const x=R()*W,y=R()*L;if(st.rows.some(r=>dr([x,y],r)<.12))continue;weeds.push([x,y,R()]);i++;}
+}
+
+function update(){
+ P=buildPath();dist=0;play=false;$("play").textContent="Play";world();
+ if(P&&P.dense.length>1){const q=posAt(0);hd=Math.atan2(q.dy,q.dx);}
+ report();render();
+}
+function report(){
+ const ul=$("checks");ul.innerHTML="";
+ if(!P){ul.innerHTML="<li class=\"warn\"><b>Next</b><span>Draw a lane, or press Auto layout.</span></li>";$("stats").innerHTML="";$("json").value="";return;}
+ const RB=V("RB"),W=V("W"),L=V("L");let clr=1e9,out=0;
+ P.dense.forEach(p=>{st.rows.forEach(r=>{clr=Math.min(clr,dr(p,r));});if(p[0]<0||p[0]>W||p[1]<0||p[1]>L)out++;});
+ const m=clr-RB/2,nu=P.pcs.filter(p=>p.k=="u").length,items=[];
+ items.push(clr>1e8?[true,"No planted rows drawn yet."]:[m>=0.075?1:(m>=0?2:0),`Clearance ${(Math.max(m,-9)*100).toFixed(0)} cm per side from the rows. Target 8 cm or more.`]);
+ items.push([out==0,out==0?"Route stays inside the field.":"Part of the route leaves the field. Move lanes in or shorten the U-turn depth."]);
+ items.push([V("ud")>=0.5?1:2,`U-turn depth ${V("ud")} m. About 0.5 m or more lets a 38 cm robot pivot clear of the rows.`]);
+ items.forEach(([s,t])=>{const li=document.createElement("li");li.className=s===1||s===true?"ok":(s===2?"warn":"bad");
+  li.innerHTML=`<b>${li.className=="ok"?"Pass":li.className=="warn"?"Warn":"Fail"}</b><span></span>`;li.lastChild.textContent=t;ul.appendChild(li);});
+ $("stats").innerHTML=`<div><strong>${st.lanes.length}</strong>lanes</div><div><strong>${nu}</strong>U-turns</div><div><strong>${P.total.toFixed(1)} m</strong>route</div><div><strong>${Math.round(P.total/0.15/60)} min</strong>at 0.15 m/s</div><div><strong id="wlog">0 / ${weeds.length}</strong>weeds logged</div>`;
+ const key=P.pcs.flatMap(p=>p.k=="lane"?p.pts:p.pts.filter((_,i)=>i%2==0)).map(p=>[r3(p[0]),r3(p[1])]);
+ $("json").value=JSON.stringify({units:"metres, origin bottom-left",boundary:[[0,0],[W,0],[W,L],[0,L]],robot_width:RB,u_turn_depth:V("ud"),
+  rows_no_go:st.rows.map(r=>({x_min:r3(r.x_min),x_max:r3(r.x_max),y_min:r3(r.y_min),y_max:r3(r.y_max)})),
+  lanes:st.lanes.map((l,i)=>({id:i+1,from:l.a.map(r3),to:l.b.map(r3)})),
+  u_turn_links:st.links.map(k=>({lane_end_1:[k.p[0]+1,k.p[1]?"to":"from"],lane_end_2:[k.q[0]+1,k.q[1]?"to":"from"]})),
+  waypoints:key,start:key[0],finish:key[key.length-1]},null,2);
+}
+
+const tx=x=>pad+x*sc,ty=y=>ch-pad-y*sc;
+function draw(){
+ const W=V("W"),L=V("L"),dpr=devicePixelRatio||1,box=cv.parentElement.clientWidth-28;
+ sc=Math.min((box-2*pad)/W,520/L);const cw=W*sc+2*pad;ch=L*sc+2*pad;
+ cv.width=cw*dpr;cv.height=ch*dpr;cv.style.width=cw+"px";cv.style.height=ch+"px";cx.setTransform(dpr,0,0,dpr,0,0);
+ cx.fillStyle=css("--soil");cx.fillRect(0,0,cw,ch);
+ cx.strokeStyle=css("--line");cx.lineWidth=.5;
+ for(let x=0;x<=W;x++){cx.beginPath();cx.moveTo(tx(x),ty(0));cx.lineTo(tx(x),ty(L));cx.stroke();}
+ for(let y=0;y<=L;y++){cx.beginPath();cx.moveTo(tx(0),ty(y));cx.lineTo(tx(W),ty(y));cx.stroke();}
+ cx.strokeStyle=css("--ink");cx.lineWidth=2;cx.strokeRect(tx(0),ty(L),W*sc,L*sc);
+ cx.fillStyle=css("--row");cx.globalAlpha=.85;
+ st.rows.forEach(r=>cx.fillRect(tx(r.x_min),ty(r.y_max),(r.x_max-r.x_min)*sc,(r.y_max-r.y_min)*sc));cx.globalAlpha=1;
+ weeds.forEach((w,i)=>{cx.fillStyle="#8a9a2b";cx.beginPath();cx.arc(tx(w[0]),ty(w[1]),2.5,0,7);cx.fill();
+  if(logged.has(i)){cx.strokeStyle=css("--bad");cx.lineWidth=1.5;cx.beginPath();cx.arc(tx(w[0]),ty(w[1]),6,0,7);cx.stroke();}});
+ st.lanes.forEach(l=>{cx.setLineDash([5,5]);cx.strokeStyle=css("--mute");cx.lineWidth=1;cx.beginPath();cx.moveTo(tx(l.a[0]),ty(l.a[1]));cx.lineTo(tx(l.b[0]),ty(l.b[1]));cx.stroke();cx.setLineDash([]);});
+ if(P){
+  cx.lineWidth=3;cx.lineJoin="round";
+  P.pcs.forEach(pc=>{cx.strokeStyle=pc.k=="lane"?css("--path"):css("--warn");cx.beginPath();pc.pts.forEach((p,i)=>i?cx.lineTo(tx(p[0]),ty(p[1])):cx.moveTo(tx(p[0]),ty(p[1])));cx.stroke();
+   if(pc.k=="lane"){const a=pc.pts[0],b=pc.pts[1],mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2;cx.save();cx.translate(tx(mx),ty(my));cx.rotate(Math.atan2(-(b[1]-a[1]),b[0]-a[0]));cx.fillStyle=css("--path");
+    cx.beginPath();cx.moveTo(7,0);cx.lineTo(-5,-5);cx.lineTo(-5,5);cx.fill();cx.restore();}});
+  const s=P.dense[0],e=P.dense[P.dense.length-1];cx.font="700 12px Schibsted Grotesk,sans-serif";
+  cx.fillStyle=css("--ok");cx.beginPath();cx.arc(tx(s[0]),ty(s[1]),6,0,7);cx.fill();cx.fillStyle=css("--ink");cx.fillText("Start",tx(s[0])+9,ty(s[1])+4);
+  cx.fillStyle=css("--bad");cx.fillRect(tx(e[0])-6,ty(e[1])-6,12,12);cx.fillStyle=css("--ink");cx.fillText("Stop",tx(e[0])+9,ty(e[1])+4);
+  const p=posAt(dist),RB=V("RB");cx.save();cx.translate(tx(p.x),ty(p.y));cx.rotate(Math.atan2(-p.dy,p.dx));
+  cx.fillStyle=css("--acc");cx.strokeStyle=css("--ink");cx.lineWidth=1.5;cx.fillRect(-.19*sc,-RB*sc/2,.38*sc,RB*sc);cx.strokeRect(-.19*sc,-RB*sc/2,.38*sc,RB*sc);
+  cx.fillStyle=css("--accink");cx.fillRect(.19*sc-4,-RB*sc/2,4,RB*sc);cx.restore();
+ }
+ if(tool=="u")st.lanes.forEach((l,i)=>[l.a,l.b].forEach((p,e)=>{cx.fillStyle=pend&&pend[0]==i&&pend[1]==e?css("--warn"):css("--card");cx.strokeStyle=css("--ink");cx.lineWidth=2;cx.beginPath();cx.arc(tx(p[0]),ty(p[1]),7,0,7);cx.fill();cx.stroke();}));
+ if(drag){cx.strokeStyle=css("--ink");cx.lineWidth=2;cx.setLineDash([4,4]);
+  if(tool=="lane"){cx.beginPath();cx.moveTo(tx(drag.a[0]),ty(drag.a[1]));cx.lineTo(tx(drag.b[0]),ty(drag.b[1]));cx.stroke();}
+  else cx.strokeRect(tx(Math.min(drag.a[0],drag.b[0])),ty(Math.max(drag.a[1],drag.b[1])),Math.abs(drag.b[0]-drag.a[0])*sc,Math.abs(drag.b[1]-drag.a[1])*sc);
+  cx.setLineDash([]);}
+}
+
+function eye(){
+ const dpr=devicePixelRatio||1,w=ev.clientWidth,h=ev.clientHeight;if(!w)return;
+ if(ev.width!==Math.round(w*dpr)){ev.width=Math.round(w*dpr);ev.height=Math.round(h*dpr);}
+ ex.setTransform(dpr,0,0,dpr,0,0);
+ if(!P||P.dense.length<2){ex.fillStyle="#7fb2d9";ex.fillRect(0,0,w,h);ex.fillStyle="#102018";ex.font="600 14px Schibsted Grotesk,sans-serif";ex.fillText("Draw a route to see the robot’s view.",16,h/2);return;}
+ const p=posAt(dist),tg=Math.atan2(p.dy,p.dx);hd+=Math.atan2(Math.sin(tg-hd),Math.cos(tg-hd))*.15;
+ const fx=Math.cos(hd),fy=Math.sin(hd),hc=V("camh"),ph=V("pitch")*Math.PI/180,fp=w/2/Math.tan(35*Math.PI/180);
+ const pr=(X,Y,Z=0)=>{const vx=X-p.x,vy=Y-p.y,df=vx*fx+vy*fy,lat=vx*fy-vy*fx,u0=Z-hc,zc=df*Math.cos(ph)-u0*Math.sin(ph),yc=df*Math.sin(ph)+u0*Math.cos(ph);
+  return zc>.12?[w/2+fp*lat/zc,h/2-fp*yc/zc,zc]:null;};
+ const hor=Math.max(0,Math.min(h,h/2-fp*Math.tan(ph))),g=ex.createLinearGradient(0,0,0,hor||1);g.addColorStop(0,"#6ea6d4");g.addColorStop(1,"#d3e6f2");
+ ex.fillStyle=g;ex.fillRect(0,0,w,hor);ex.fillStyle=css("--soil");ex.fillRect(0,hor,w,h-hor);
+ ex.fillStyle="rgba(40,30,15,.35)";
+ for(let i=Math.floor((p.x-4)/.3);i<(p.x+4)/.3;i++)for(let j=Math.floor((p.y-4)/.3);j<(p.y+4)/.3;j++){const hs=Math.sin(i*127.1+j*311.7)*43758.5,f=hs-Math.floor(hs);if(f>.45)continue;
+  const q=pr(i*.3+f*.3,j*.3+(f*7%1)*.3);if(q&&q[1]>hor){const s=Math.max(1,fp*.014/q[2]);ex.fillRect(q[0],q[1],s*1.6,s);}}
+ ex.fillStyle="rgba(25,22,16,.55)";
+ st.rows.forEach(r=>{const v=(r.y_max-r.y_min)>=(r.x_max-r.x_min);for(let t=v?r.y_min:r.x_min,e=v?r.y_max:r.x_max;t<e;t+=.3){
+  const t2=Math.min(t+.3,e),c=v?[[r.x_min,t],[r.x_max,t],[r.x_max,t2],[r.x_min,t2]]:[[t,r.y_min],[t,r.y_max],[t2,r.y_max],[t2,r.y_min]],q=c.map(a=>pr(a[0],a[1]));
+  if(q.every(Boolean)){ex.beginPath();q.forEach((a,i)=>i?ex.lineTo(a[0],a[1]):ex.moveTo(a[0],a[1]));ex.fill();}}});
+ ex.strokeStyle="rgba(80,150,255,.85)";ex.lineWidth=3;ex.setLineDash([8,6]);ex.beginPath();let pen=false;
+ for(let i=0;i<P.dense.length;i++){const q=pr(P.dense[i][0],P.dense[i][1]);if(q){pen?ex.lineTo(q[0],q[1]):ex.moveTo(q[0],q[1]);pen=true;}else pen=false;}
+ ex.stroke();ex.setLineDash([]);
+ const it=[];plants.forEach((a,i)=>{const q=pr(a[0],a[1]);if(q&&q[2]<9)it.push({q,t:0,i,R:.16});});
+ weeds.forEach((a,i)=>{const q=pr(a[0],a[1]);if(q&&q[2]<9)it.push({q,t:1,i,R:.09});});
+ it.sort((a,b)=>b.q[2]-a.q[2]);let nc=0,nw=0;
+ it.forEach(o=>{const r=fp*o.R/o.q[2],x=o.q[0],y=o.q[1]-r*.5;if(x<-r||x>w+r||y<-r||y>h+r)return;
+  ex.fillStyle=o.t?"#a3b43a":"#2f8f3f";ex.strokeStyle=o.t?"#5d6c1c":"#175a25";ex.lineWidth=Math.max(1,r*.08);
+  [[0,0,1],[-.5,.15,.7],[.5,.15,.7],[0,-.4,.65]].forEach(c=>{ex.beginPath();ex.arc(x+c[0]*r,y+c[1]*r,r*c[2],0,7);ex.fill();ex.stroke();});});
+ if($("det").checked)it.forEach(o=>{const z=o.q[2];if(z<.6||z>5)return;const r=fp*o.R/z,x=o.q[0],y=o.q[1]-r*.5;if(x<0||x>w||y<0||y>h)return;
+  const col=o.t?css("--bad"):css("--ok"),cf=(.82+.17*Math.abs(Math.sin(o.i*12.9+o.t))).toFixed(2);o.t?nw++:nc++;
+  ex.strokeStyle=col;ex.lineWidth=2;ex.strokeRect(x-r*1.25,y-r*1.25,r*2.5,r*2.5);
+  const tl=(o.t?"weed ":"crop ")+cf;ex.font="600 11px Schibsted Grotesk,sans-serif";const tw=ex.measureText(tl).width+8;
+  ex.fillStyle=col;ex.fillRect(x-r*1.25,y-r*1.25-16,tw,16);ex.fillStyle="#fff";ex.fillText(tl,x-r*1.25+4,y-r*1.25-4);});
+ ex.fillStyle="rgba(0,0,0,.55)";ex.fillRect(8,8,250,24);ex.fillStyle="#fff";ex.font="600 12px Schibsted Grotesk,sans-serif";
+ ex.fillText(`Eye view (simulated)   crop ${nc}   weed ${nw}`,14,24);
+}
+function render(){draw();eye();const e=$("wlog");if(e)e.textContent=`${logged.size} / ${weeds.length}`;}
+
+function tick(t){
+ if(!play)return;const dt=Math.min((t-lastT)/1000,.1);lastT=t;dist+=dt*.15*V("spd");
+ if(dist>=P.total){dist=P.total;play=false;$("play").textContent="Play";}
+ const p=posAt(dist),fx=Math.cos(hd),fy=Math.sin(hd);
+ weeds.forEach((w,i)=>{const vx=w[0]-p.x,vy=w[1]-p.y,df=vx*fx+vy*fy,lat=vx*fy-vy*fx;if(df>-.1&&df<1.2&&Math.abs(lat)<.6)logged.add(i);});
+ render();if(play)requestAnimationFrame(tick);
+}
+$("play").onclick=()=>{if(!P||P.dense.length<2)return;if(play){play=false;$("play").textContent="Play";return;}
+ if(dist>=P.total){dist=0;logged=new Set();}play=true;$("play").textContent="Pause";lastT=performance.now();requestAnimationFrame(tick);};
+$("reset").onclick=()=>{dist=0;play=false;logged=new Set();$("play").textContent="Play";render();};
+
+const sn=(v,m)=>{const g=V("grid");return Math.min(m,Math.max(0,g>0?Math.round(v/g)*g:v));};
+function wp(e){const r=cv.getBoundingClientRect();return[sn((e.clientX-r.left-pad)/sc,V("W")),sn((ch-pad-(e.clientY-r.top))/sc,V("L"))];}
+function nearEnd(p){let b=null,bd=.45**2;st.lanes.forEach((l,i)=>[l.a,l.b].forEach((q,e)=>{const d=d2(p,q);if(d<bd){bd=d;b=[i,e];}}));return b;}
+function segD(p,a,b){const l=d2(a,b)||1,t=Math.max(0,Math.min(1,((p[0]-a[0])*(b[0]-a[0])+(p[1]-a[1])*(b[1]-a[1]))/l));return Math.sqrt(d2(p,[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]));}
+function erase(p){
+ const li=st.lanes.findIndex(l=>segD(p,l.a,l.b)<.25);
+ if(li>=0){st.lanes.splice(li,1);st.links=st.links.filter(k=>k.p[0]!=li&&k.q[0]!=li);st.links.forEach(k=>{if(k.p[0]>li)k.p[0]--;if(k.q[0]>li)k.q[0]--;});return true;}
+ const ri=st.rows.findIndex(r=>dr(p,r)<.05);if(ri>=0){st.rows.splice(ri,1);return true;}
+ let bi=-1,bd=.5;st.links.forEach((k,i)=>{const a=(k.p[1]?st.lanes[k.p[0]].b:st.lanes[k.p[0]].a),b=(k.q[1]?st.lanes[k.q[0]].b:st.lanes[k.q[0]].a),d=Math.sqrt(d2(p,[(a[0]+b[0])/2,(a[1]+b[1])/2]));if(d<bd){bd=d;bi=i;}});
+ if(bi>=0){st.links.splice(bi,1);return true;}return false;
+}
+cv.addEventListener("pointerdown",e=>{const p=wp(e);cv.setPointerCapture(e.pointerId);
+ if(tool=="lane"||tool=="row")drag={a:p,b:p};
+ else if(tool=="u"){const n=nearEnd(p);if(n){if(!pend)pend=n;else if(pend[0]!=n[0]){st.links=st.links.filter(k=>!(k.p[0]==pend[0]&&k.p[1]==pend[1])&&!(k.q[0]==pend[0]&&k.q[1]==pend[1])&&!(k.p[0]==n[0]&&k.p[1]==n[1])&&!(k.q[0]==n[0]&&k.q[1]==n[1]));st.links.push({p:pend,q:n});pend=null;update();return;}else pend=null;}}
+ else if(tool=="erase"){if(erase(p)){update();return;}}
+ draw();});
+cv.addEventListener("pointermove",e=>{if(drag){drag.b=wp(e);draw();}});
+cv.addEventListener("pointerup",e=>{if(!drag)return;drag.b=wp(e);const{a,b}=drag;drag=null;
+ if(tool=="lane"&&d2(a,b)>.09)st.lanes.push({a,b});
+ else if(tool=="row"&&Math.abs(b[0]-a[0])>.01&&Math.abs(b[1]-a[1])>.1)st.rows.push({x_min:Math.min(a[0],b[0]),x_max:Math.max(a[0],b[0]),y_min:Math.min(a[1],b[1]),y_max:Math.max(a[1],b[1])});
+ update();});
+document.querySelectorAll("#tools [data-t]").forEach(b=>b.onclick=()=>{tool=b.dataset.t;pend=null;document.querySelectorAll("#tools [data-t]").forEach(x=>x.classList.toggle("on",x==b));$("hint").textContent=HINTS[tool];draw();});
+$("auto").onclick=auto;
+$("clear").onclick=()=>{st={lanes:[],rows:[],links:[]};update();};
+$("pB").onclick=()=>{[["W",2.5],["L",3],["N",4],["RW",.05],["H",.6],["ud",.5]].forEach(([k,v])=>$(k).value=v);auto();};
+["W","L","N","RW","H","RB","ud","dens","camh","grid"].forEach(i=>$(i).addEventListener("input",()=>{if(["W","L"].includes(i)||i=="grid"){render();return;}update();}));
+document.querySelectorAll("input[type=range]").forEach(r=>{const o=r.parentNode.querySelector("output"),s=()=>{o.textContent=r.value;};s();r.addEventListener("input",()=>{s();eye();});});
+$("det").addEventListener("input",eye);
+$("copy").onclick=async()=>{const ta=$("json"),m=$("cmsg");
+ try{await navigator.clipboard.writeText(ta.value);m.textContent="Plan copied.";}
+ catch(e){try{ta.select();m.textContent=document.execCommand("copy")?"Plan copied.":"Select the text and press Ctrl+C.";}catch(e2){m.textContent="Select the text and press Ctrl+C.";}}};
+addEventListener("resize",render);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",render);
+$("hint").textContent=HINTS.lane;
+auto();
+</script>
+</body>
+</html>
